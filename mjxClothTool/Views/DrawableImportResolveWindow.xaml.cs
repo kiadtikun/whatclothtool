@@ -13,6 +13,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media.Media3D;
 
 namespace mjxClothTool.Views
 {
@@ -169,6 +170,8 @@ namespace mjxClothTool.Views
         private readonly bool _editProjectDrawables;
         private bool _isApplyingBulkUpdate;
         private CancellationTokenSource _previewLoad;
+        private readonly Dictionary<DrawableImportGender, Task<FreemodePreview>> _previewCharacters = [];
+        private readonly SemaphoreSlim _characterLoadGate = new(1);
         private DrawableImportResolveItem _previewedItem;
         private double _lastPreviewMouseX;
 
@@ -494,7 +497,7 @@ namespace mjxClothTool.Views
             PreviewTitle.Text = item == null ? "3D Preview" : $"3D Preview — {item.FileName}";
             PreviewTitle.ToolTip = item?.FilePath;
             PreviewModel.Content = null;
-            PreviewRotation.Angle = 0;
+            PreviewRotation.Angle = _editProjectDrawables ? 180 : 0;
             PreviewHint.Visibility = Visibility.Collapsed;
             PreviewStatus.Visibility = Visibility.Visible;
             if (item == null)
@@ -509,17 +512,43 @@ namespace mjxClothTool.Views
             _previewLoad = load;
             try
             {
+                var characterTask = _editProjectDrawables ? GetPreviewCharacter(item.Gender) : null;
                 var isProp = item.ProjectDrawable?.IsProp ?? item.IsProp ?? IsProp;
                 var texture = item.ProjectDrawable?.Textures
                     .FirstOrDefault(texture => Path.GetExtension(texture.FilePath)?.Equals(".ytd", StringComparison.OrdinalIgnoreCase) == true);
                 var texturePath = texture?.FullFilePath;
-                var model = await Task.Run(() => DrawableImportPreview.Load(item.FilePath, isProp, load.Token, texturePath), load.Token);
+                var model = await Task.Run(() => DrawableImportPreview.Load(item.FilePath, isProp, load.Token,
+                    texturePath, normalize: characterTask == null), load.Token);
+                var hint = "Drag to rotate";
+                if (characterTask != null)
+                {
+                    var character = await characterTask.WaitAsync(load.Token);
+                    if (character != null)
+                    {
+                        try
+                        {
+                            model = character.CreateWearing(model, item.IsProp == true, item.DrawableType);
+                        }
+                        catch (KeyNotFoundException)
+                        {
+                            model = DrawableImportPreview.Finish(new Model3DGroup { Children = { model } });
+                            hint = "Prop attachment unavailable · Drag to rotate";
+                        }
+                    }
+                    else
+                    {
+                        model = DrawableImportPreview.Finish(new Model3DGroup { Children = { model } });
+                        hint = "Character unavailable · Check the GTA V Legacy path in Settings";
+                    }
+                }
+
                 if (load.IsCancellationRequested)
                 {
                     return;
                 }
 
                 PreviewModel.Content = model;
+                PreviewHint.Text = hint;
                 PreviewHint.Visibility = Visibility.Visible;
                 PreviewStatus.Visibility = Visibility.Collapsed;
             }
@@ -540,6 +569,37 @@ namespace mjxClothTool.Views
                 {
                     _previewLoad = null;
                 }
+            }
+        }
+
+        private Task<FreemodePreview> GetPreviewCharacter(DrawableImportGender gender)
+        {
+            if (!_previewCharacters.TryGetValue(gender, out var task))
+            {
+                task = LoadPreviewCharacterAsync(gender);
+                _previewCharacters.Add(gender, task);
+            }
+
+            return task;
+        }
+
+        private async Task<FreemodePreview> LoadPreviewCharacterAsync(DrawableImportGender gender)
+        {
+            var ped = gender == DrawableImportGender.Female ? "mp_f_freemode_01" : "mp_m_freemode_01";
+            await _characterLoadGate.WaitAsync();
+            try
+            {
+                var folder = CWHelper.GTAVPath;
+                return await Task.Run(() => FreemodePreview.Load(folder, ped));
+            }
+            catch (Exception ex)
+            {
+                LogHelper.Log($"Unable to preview '{ped}': {ex.Message}", LogType.Warning);
+                return null;
+            }
+            finally
+            {
+                _characterLoadGate.Release();
             }
         }
 
@@ -596,7 +656,7 @@ namespace mjxClothTool.Views
             SetDrawableTypeOptions(SelectedAssetType);
         }
 
-        private void ApplyGender_MyBtnClickEvent(object sender, RoutedEventArgs e)
+        private async void ApplyGender_MyBtnClickEvent(object sender, RoutedEventArgs e)
         {
             var gender = PendingGender;
             if (gender == DrawableImportGender.None)
@@ -604,11 +664,11 @@ namespace mjxClothTool.Views
                 return;
             }
 
-            ApplyToSelection(GetControlTargetItems().Where(item => item.RequiresGender),
+            await ApplyToSelectionAsync(GetControlTargetItems().Where(item => item.RequiresGender),
                 item => item.SetGender(gender));
         }
 
-        private void ApplyDrawable_MyBtnClickEvent(object sender, RoutedEventArgs e)
+        private async void ApplyDrawable_MyBtnClickEvent(object sender, RoutedEventArgs e)
         {
             if (SelectedDrawableType == null)
             {
@@ -617,12 +677,14 @@ namespace mjxClothTool.Views
 
             var isProp = IsProp;
             var drawableType = SelectedDrawableType;
-            ApplyToSelection(GetControlTargetItems().Where(item => item.RequiresDrawableType),
+            await ApplyToSelectionAsync(GetControlTargetItems().Where(item => item.RequiresDrawableType),
                 item => item.SetDrawableType(isProp, drawableType));
         }
 
-        private void ApplyToSelection(IEnumerable<DrawableImportResolveItem> items, Action<DrawableImportResolveItem> apply)
+        private async Task ApplyToSelectionAsync(IEnumerable<DrawableImportResolveItem> items, Action<DrawableImportResolveItem> apply)
         {
+            var preview = _previewedItem;
+            var previewProperties = (preview?.Gender, preview?.IsProp, preview?.DrawableType);
             _isApplyingBulkUpdate = true;
             try
             {
@@ -647,6 +709,11 @@ namespace mjxClothTool.Views
             }
 
             OnItemsChanged();
+            if (_editProjectDrawables && preview != null && preview == _previewedItem &&
+                previewProperties != (preview.Gender, preview.IsProp, preview.DrawableType))
+            {
+                await ShowPreviewAsync(preview);
+            }
         }
 
         private void Select_MyBtnClickEvent(object sender, RoutedEventArgs e)

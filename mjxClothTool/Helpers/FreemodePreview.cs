@@ -2,6 +2,7 @@ using CodeWalker;
 using CodeWalker.GameFiles;
 using SharpDX;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -9,8 +10,12 @@ using System.Windows.Media.Media3D;
 
 namespace mjxClothTool.Helpers;
 
-internal sealed record FreemodePreview(Model3DGroup Body, Skeleton Rig)
+internal sealed class FreemodePreview(IReadOnlyDictionary<Enums.ComponentNumbers, Model3DGroup> components, Skeleton rig)
 {
+    internal Model3DGroup Body { get; } = DrawableImportPreview.Finish(
+        new Model3DGroup { Children = new Model3DCollection(components.Values) }, normalize: false);
+    internal Skeleton Rig { get; } = rig;
+
     internal static string FindGame()
     {
         try
@@ -55,21 +60,60 @@ internal sealed record FreemodePreview(Model3DGroup Body, Skeleton Rig)
         var entries = archive.AllEntries;
         var rig = ReadRig(archive, pedName);
         var components = entries.Where(e => e.Parent?.Name == pedName).ToArray();
-        var body = new Model3DGroup();
-        foreach (string part in new[] { "head", "uppr", "lowr", "feet", "jbib" })
+        var bodyParts = new Dictionary<Enums.ComponentNumbers, Model3DGroup>();
+        foreach (var component in new[] { Enums.ComponentNumbers.head, Enums.ComponentNumbers.uppr,
+                     Enums.ComponentNumbers.lowr, Enums.ComponentNumbers.feet, Enums.ComponentNumbers.jbib })
         {
+            string part = component.ToString();
             var entry = components.FirstOrDefault(e => e.Name == part + "_000_r.ydd" || e.Name == part + "_000_u.ydd");
             var model = RpfFile.GetFile<YddFile>(entry) ?? throw new InvalidDataException($"Missing character component {part}.");
             var tex = components.FirstOrDefault(e => e.Name.StartsWith(part + "_diff_000_a_", StringComparison.Ordinal) && e.Name.EndsWith(".ytd"));
-            body.Children.Add(DrawableImportPreview.Create(model, RpfFile.GetFile<YtdFile>(tex)?.TextureDict, default, false));
+            bodyParts.Add(component, DrawableImportPreview.Create(model, RpfFile.GetFile<YtdFile>(tex)?.TextureDict, default, false));
         }
-        body.Freeze();
-        return new(body, rig);
+        return new(bodyParts, rig);
+    }
+
+    internal Model3DGroup CreateWearing(Model3DGroup drawable, bool isProp, int? type)
+    {
+        var scene = new Model3DGroup();
+        foreach (var (slot, model) in components)
+        {
+            if (isProp || (int)slot != type)
+                scene.Children.Add(model);
+        }
+
+        if (isProp && type.HasValue)
+        {
+            scene.Children.Add(new Model3DGroup
+            {
+                Transform = Anchor((Enums.PropNumbers)type.Value),
+                Children = { drawable }
+            });
+        }
+        else
+        {
+            scene.Children.Add(drawable);
+        }
+
+        return DrawableImportPreview.Finish(scene);
     }
 
     internal MatrixTransform3D Anchor(Enums.PropNumbers slot)
     {
-        Matrix m = Rig.BonesMap[RigidPropConverter.AnchorTag(slot)].AbsTransform;
+        // Use the same attachment bones as CodeWalker's ped renderer.
+        ushort tag = slot switch
+        {
+            Enums.PropNumbers.p_mouth => 31086,
+            Enums.PropNumbers.p_lhand => 18905,
+            Enums.PropNumbers.p_rhand => 57005,
+            Enums.PropNumbers.p_hip => 11816,
+            Enums.PropNumbers.p_lfoot => 14201,
+            Enums.PropNumbers.p_rfoot => 52301,
+            Enums.PropNumbers.p_ph_l_hand => 60309,
+            Enums.PropNumbers.p_ph_r_hand => 28422,
+            _ => RigidPropConverter.AnchorTag(slot)
+        };
+        Matrix m = Rig.BonesMap[tag].AbsTransform;
         return new(new Matrix3D(m.M11,m.M12,m.M13,0, m.M21,m.M22,m.M23,0,
             m.M31,m.M32,m.M33,0, m.M41,m.M42,m.M43,1));
     }

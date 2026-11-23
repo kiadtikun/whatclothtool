@@ -15,18 +15,19 @@ namespace mjxClothTool.Helpers;
 
 internal static class DrawableImportPreview
 {
-    public static Model3DGroup Load(string filePath, bool isProp, CancellationToken cancellationToken, string texturePath = null)
+    public static Model3DGroup Load(string filePath, bool isProp, CancellationToken cancellationToken,
+        string texturePath = null, bool normalize = true)
     {
         var ydd = new YddFile();
         ydd.Load(File.ReadAllBytes(filePath));
-        return Create(ydd, LoadMatchingTextures(filePath, isProp, texturePath), cancellationToken, true);
+        return Create(ydd, LoadMatchingTextures(filePath, isProp, texturePath), cancellationToken, normalize);
     }
 
     internal static Model3DGroup Create(YddFile ydd, TextureDictionary externalTextures, CancellationToken cancellationToken, bool normalize)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-                var materials = new Dictionary<Texture, DiffuseMaterial>();
+        var materials = new Dictionary<Texture, DiffuseMaterial>();
         var fallbackMaterial = new DiffuseMaterial(Brushes.LightSlateGray);
         var preview = new Model3DGroup();
         foreach (var drawable in ydd.Drawables ?? [])
@@ -36,7 +37,7 @@ internal static class DrawableImportPreview
             foreach (var models in new[] { lod?.High, lod?.Med, lod?.Low, lod?.VLow, lod?.Extra })
             {
                 if (models == null) continue;
-        foreach (var model in models)
+                foreach (var model in models)
                 {
                     foreach (var geometry in model?.Geometries ?? [])
                     {
@@ -66,23 +67,30 @@ internal static class DrawableImportPreview
             if (preview.Children.Count > 0) break;
         }
 
-var bounds = preview.Bounds;
+        return Finish(preview, normalize);
+    }
+
+    internal static Model3DGroup Finish(Model3DGroup preview, bool normalize = true)
+    {
+        var bounds = preview.Bounds;
         var diagonal = new Vector3D(bounds.SizeX, bounds.SizeY, bounds.SizeZ).Length;
         if (bounds.IsEmpty || !double.IsFinite(diagonal) || diagonal <= 0)
         {
             throw new InvalidDataException("The drawable contains no previewable geometry.");
         }
 
-        // Fit the mesh into a unit sphere so it stays in view at every rotation.
-        var transform = Matrix3D.Identity;
-        transform.Translate(new Vector3D(
-            -bounds.X - bounds.SizeX / 2,
-            -bounds.Y - bounds.SizeY / 2,
-            -bounds.Z - bounds.SizeZ / 2));
-        var scale = 2 / diagonal;
-        transform.Scale(new Vector3D(scale, scale, scale));
         if (normalize)
+        {
+            // Fit the scene as a unit so the meshes keep their original positions relative to each other.
+            var transform = Matrix3D.Identity;
+            transform.Translate(new Vector3D(
+                -bounds.X - bounds.SizeX / 2,
+                -bounds.Y - bounds.SizeY / 2,
+                -bounds.Z - bounds.SizeZ / 2));
+            var scale = 2 / diagonal;
+            transform.Scale(new Vector3D(scale, scale, scale));
             preview.Transform = new MatrixTransform3D(transform);
+        }
         preview.Freeze();
         return preview;
     }
