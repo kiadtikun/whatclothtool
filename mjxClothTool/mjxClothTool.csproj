@@ -27,6 +27,9 @@
     <Resource Include="Resources\reservedTexture.ytd" />
     <None Update="PropConverter.cmd" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="Resources\normal_000.dds" />
+    <None Update="Resources\ThirdParty\MikkTSpaceSharp-LICENSE.txt"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          TargetPath="ThirdParty\MikkTSpaceSharp-LICENSE.txt" />
     <EmbeddedResource Include="Resources\GameBase\mp_f_freemode_01.ymt.xml" />
     <EmbeddedResource Include="Resources\GameBase\mp_m_freemode_01.ymt.xml" />
   </ItemGroup>
@@ -36,6 +39,7 @@
     <PackageReference Include="Magick.NET-Q16-AnyCPU" Version="14.9.1" />
     <PackageReference Include="Material.Icons.WPF" Version="2.4.1" />
     <PackageReference Include="Microsoft.Extensions.Primitives" Version="10.0.0" />
+    <PackageReference Include="MikkTSpaceSharp" Version="0.5.3" />
     <PackageReference Include="SharpDX.Mathematics" Version="4.2.0" />
     <PackageReference Include="System.Configuration.ConfigurationManager" Version="10.0.0" />
     <PackageReference Include="System.Private.Uri" Version="4.3.2" />

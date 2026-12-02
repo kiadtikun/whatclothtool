@@ -384,18 +384,17 @@ internal static class RigidPropConverter
                 if (!Finite(dir)) throw new InvalidDataException("Invalid vertex direction.");
                 dest.SetVector3(n, channel, dir);
             }
-            if (rigidPed || forceRigidPedLayout)
-            {
-                var normal = dest.GetVector3(n, (int)VertexSemantics.Normal);
-                var axis = Math.Abs(normal.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitY;
-                var tangent = Vector3.Cross(axis, normal);
-                tangent.Normalize();
-                dest.SetVector4(n, (int)VertexSemantics.Tangent, new Vector4(tangent, 1));
-            }
         }
         var buffer = geometry.VertexBuffer;
         if (buffer.Data1 != null && buffer.Data2 != null && buffer.Data1 != buffer.Data2)
             throw new InvalidDataException("Accessory uses two different vertex streams. Split the mesh first.");
+        if ((layout.Flags & (1u << (int)VertexSemantics.Tangent)) != 0)
+        {
+            var result = PropTangentCalculator.Calculate(dest, geometry.IndexBuffer?.Indices,
+                (info.Flags & (1u << (int)VertexSemantics.TexCoord0)) != 0);
+            dest = result.Vertices;
+            geometry.IndexBuffer.Indices = result.Indices;
+        }
         geometry.VertexBuffer = new VertexBuffer
         {
             VFT = buffer.VFT, Flags = buffer.Flags, Info = layout, VertexStride = layout.Stride,
