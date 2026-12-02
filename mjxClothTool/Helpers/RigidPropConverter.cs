@@ -440,6 +440,22 @@ internal static class RigidPropConverter
         }
         if (replacements.Count > 0)
             drawable.BuildVertexDecls();
+
+        // Zero is not a native texture kind. Older converted glasses kept it on both
+        // external samplers and the embedded fallback normal, which crashes OpenIV.
+        // Preserve nonzero kinds (including other valid embedded texture variants).
+        var textures = (drawable.ShaderGroup.TextureDictionary?.Textures?.data_items ?? [])
+            .Cast<TextureBase>()
+            .Concat(shaders.Where(shader => shader != null)
+                .SelectMany(shader => shader.ParametersList?.Parameters ?? [])
+                .Select(parameter => parameter?.Data).OfType<TextureBase>()).Distinct();
+        foreach (var texture in textures)
+        {
+            if (texture == null || texture.Unknown_32h != 0)
+                continue;
+            texture.Unknown_32h = (ushort)(texture is Texture ? 128 : 2);
+            changed = true;
+        }
         return changed;
     }
 
@@ -561,6 +577,7 @@ internal static class RigidPropConverter
             ?? throw new InvalidDataException("Cannot read the fallback normal map.");
         texture.Name = FallbackNormalName;
         texture.NameHash = hash;
+        texture.Unknown_32h = 128;
         return texture;
     }
 

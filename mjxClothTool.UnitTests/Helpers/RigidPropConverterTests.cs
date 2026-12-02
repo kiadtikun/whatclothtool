@@ -147,7 +147,7 @@ public class RigidPropConverterTests
         source.Load(File.ReadAllBytes(WriteSource(dir, Model)));
         var drawable = Assert.Single(source.Drawables);
         var geometries = drawable.AllModels.SelectMany(model => model.Geometries).ToArray();
-        var diffuse = new TextureBase { Name = "p_eyes_diff_000_a", NameHash = JenkHash.GenHash("p_eyes_diff_000_a") };
+        var diffuse = new TextureBase { Name = "p_eyes_diff_000_a", NameHash = JenkHash.GenHash("p_eyes_diff_000_a"), Unknown_32h = 2 };
         var original = new ShaderFX
         {
             FileName = new MetaHash(shader),
@@ -189,6 +189,54 @@ public class RigidPropConverterTests
             Assert.True(RigidPropConverter.NormalizeEyePropShaders(drawable));
             Assert.False(RigidPropConverter.NormalizeEyePropShaders(drawable));
         }
+    }
+
+    [Fact]
+    public void EyePropRepairsLegacyTextureTypesWithoutChangingMeshOrPixels()
+    {
+        using var dir = new TestTempDirectory();
+        var source = new YddFile();
+        source.Load(File.ReadAllBytes(WriteSource(dir, Model)));
+        var drawable = source.Drawables[0];
+        var shader = ShaderWith(ShaderParamNames.DiffuseSampler, ShaderParamNames.BumpSampler);
+        shader.FileName = new MetaHash(659901003u);
+        var diffuse = new TextureBase { Name = "p_eyes_diff_000_a", NameHash = JenkHash.GenHash("p_eyes_diff_000_a") };
+        shader.ParametersList.Parameters[0].Data = diffuse;
+        drawable.ShaderGroup = DrawableWith(shader).ShaderGroup;
+        RigidPropConverter.ApplyFallbackNormal(drawable);
+        var normal = Assert.IsType<Texture>(BumpSamplerOf(shader).Data);
+        normal.Unknown_32h = 0; // File produced by the old converter.
+        var pixels = normal.Data.FullData.ToArray();
+        var vertices = drawable.AllModels[0].Geometries[0].VertexData.VertexBytes.ToArray();
+
+        Assert.True(RigidPropConverter.NormalizeEyePropShaders(drawable));
+        var saved = new YddFile();
+        saved.Load(source.Save());
+        var output = saved.Drawables[0];
+        var parameters = output.ShaderGroup.Shaders.data_items[0].ParametersList.Parameters;
+        Assert.Equal((ushort)2, Assert.IsType<TextureBase>(parameters[0].Data).Unknown_32h);
+        var embedded = Assert.IsType<Texture>(parameters[1].Data);
+        Assert.Equal((ushort)128, embedded.Unknown_32h);
+        Assert.Equal(pixels, embedded.Data.FullData);
+        Assert.Equal(vertices, output.AllModels[0].Geometries[0].VertexData.VertexBytes);
+        Assert.False(RigidPropConverter.NormalizeEyePropShaders(output));
+    }
+
+    [Theory]
+    [InlineData(32)]
+    [InlineData(128)]
+    [InlineData(144)]
+    public void EyePropKeepsExistingNonzeroTextureTypes(ushort embeddedType)
+    {
+        var shader = ShaderWith(ShaderParamNames.DiffuseSampler, ShaderParamNames.BumpSampler);
+        var diffuse = new TextureBase { Unknown_32h = 2 };
+        var normal = new Texture { Unknown_32h = embeddedType };
+        shader.ParametersList.Parameters[0].Data = diffuse;
+        BumpSamplerOf(shader).Data = normal;
+
+        Assert.False(RigidPropConverter.NormalizeEyePropShaders(DrawableWith(shader)));
+        Assert.Equal((ushort)2, diffuse.Unknown_32h);
+        Assert.Equal(embeddedType, normal.Unknown_32h);
     }
 
     [Fact]
@@ -386,6 +434,7 @@ public class RigidPropConverterTests
         Assert.Equal((ushort)16, texture.Width);
         Assert.Equal((ushort)16, texture.Height);
         Assert.Equal(TextureFormat.D3DFMT_DXT5, texture.Format);
+        Assert.Equal((ushort)128, texture.Unknown_32h);
         // Only the empty bump samplers are filled in.
         Assert.Null(first.ParametersList.Parameters[0].Data);
         var dictionary = drawable.ShaderGroup.TextureDictionary;
