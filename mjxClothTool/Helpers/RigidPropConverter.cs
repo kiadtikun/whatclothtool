@@ -19,6 +19,8 @@ internal static class RigidPropConverter
     private const uint PedHairSpikedShaderFile = 100720695;
     private const uint PedAlphaShaderName = 1148754598;
     private const uint PedAlphaShaderFile = 659901003;
+    private static readonly byte[] EyeAlphaParameterSlots = [0, 2, 5, 6, 187, 186, 185, 184, 183, 182, 181, 180];
+    private static readonly byte[] PreviousEyeAlphaParameterSlots = [2, 3, 4, 5, 167, 166, 165, 164, 163, 162, 161, 160];
     private const uint RigidPedVertexFlags = 0x40F9;
     private const string FallbackNormalName = "normal_000";
     private const string FallbackNormalResource = "mjxClothTool.Resources.normal_000.dds";
@@ -428,13 +430,32 @@ internal static class RigidPropConverter
             geometry.Shader = replacement;
         }
 
-        if (replacements.Count == 0)
-            return false;
-
+        var changed = replacements.Count > 0;
         for (int i = 0; i < shaders.Length; i++)
+        {
             if (shaders[i] != null && replacements.TryGetValue(shaders[i], out var replacement))
                 shaders[i] = replacement;
-        drawable.BuildVertexDecls();
+            else if (RepairPreviousEyeAlphaSlots(shaders[i]))
+                changed = true;
+        }
+        if (replacements.Count > 0)
+            drawable.BuildVertexDecls();
+        return changed;
+    }
+
+    private static bool RepairPreviousEyeAlphaSlots(ShaderFX shader)
+    {
+        if (shader == null || (uint)shader.Name != PedAlphaShaderName || (uint)shader.FileName != PedAlphaShaderFile ||
+            shader.RenderBucket != 1 || shader.ParametersList?.Parameters == null)
+            return false;
+
+        var parameters = shader.ParametersList.Parameters;
+        // Only repair the exact slot sequence emitted by the previous converter.
+        if (!parameters.Select(parameter => parameter.Unknown_1h).SequenceEqual(PreviousEyeAlphaParameterSlots))
+            return false;
+
+        for (int i = 0; i < parameters.Length; i++)
+            parameters[i].Unknown_1h = EyeAlphaParameterSlots[i];
         return true;
     }
 
@@ -455,7 +476,7 @@ internal static class RigidPropConverter
             (ShaderParamNames.BumpSampler, Sampler(ShaderParamNames.BumpSampler)),
             (ShaderParamNames.SpecSampler, Sampler(ShaderParamNames.SpecSampler)),
             (ShaderParamNames.umGlobalParams, new Vector4(0.0025f, 0.0025f, 7, 7)),
-            (ShaderParamNames.envEffFatThickness, new Vector4(25, 0, 0, 0)),
+            (ShaderParamNames.envEffFatThickness, new Vector4(25, 25, 0, 0)),
             (ShaderParamNames.specularIntensityMult, new Vector4(1, 0, 0, 0)),
             (ShaderParamNames.specularFalloffMult, new Vector4(300, 0, 0, 0)),
             (ShaderParamNames.specularFresnel, new Vector4(0.9f, 0, 0, 0)),
@@ -476,7 +497,7 @@ internal static class RigidPropConverter
             {
                 Data = entry.Value,
                 DataType = (byte)(entry.Value is Vector4 ? 1 : 0),
-                Unknown_1h = (byte)(entry.Value is Vector4 ? 160 + entries.Length - 1 - index : index + 2)
+                Unknown_1h = EyeAlphaParameterSlots[index]
             }).ToArray()
         };
         shader.ParametersList = block;

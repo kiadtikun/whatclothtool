@@ -174,7 +174,20 @@ public class RigidPropConverterTests
             {
                 Assert.Equal(0x40F9u, geometry.VertexData.Info.Flags);
                 Assert.Equal(1, geometry.Shader.RenderBucket);
+                Assert.Equal(new byte[] { 0, 2, 5, 6, 187, 186, 185, 184, 183, 182, 181, 180 },
+                    geometry.Shader.ParametersList.Parameters.Select(parameter => parameter.Unknown_1h).ToArray());
             }
+        }
+
+        if (expectedChange)
+        {
+            var parameters = drawable.ShaderGroup.Shaders.data_items[0].ParametersList.Parameters;
+            byte[] legacySlots = [2, 3, 4, 5, 167, 166, 165, 164, 163, 162, 161, 160];
+            for (int i = 0; i < parameters.Length; i++)
+                parameters[i].Unknown_1h = legacySlots[i];
+
+            Assert.True(RigidPropConverter.NormalizeEyePropShaders(drawable));
+            Assert.False(RigidPropConverter.NormalizeEyePropShaders(drawable));
         }
     }
 
