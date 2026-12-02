@@ -1238,23 +1238,109 @@ namespace mjxClothTool.Controls
                 await project.SelectAndRevealDrawablesAsync([drawable]);
         }
 
+        private static readonly Func<string, bool> ReservedDrawableFilter = DragDropHelper.CreateExtensionFilter(".ydd");
+        private bool _replacingReservedDrawable;
+
+        private static bool CanDropReservedDrawable(IDataObject data, out string path)
+        {
+            path = null;
+            if (data.GetDataPresent(DataFormats.FileDrop))
+            {
+                if (data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } paths ||
+                    !ReservedDrawableFilter(paths[0]) || Directory.Exists(paths[0]))
+                    return false;
+
+                path = paths[0];
+                return true;
+            }
+
+            return DragDropHelper.HasSingleFileInDescriptor(data, ReservedDrawableFilter);
+        }
+
+        private void ReservedDrawable_DragOver(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
+            e.Effects = DragDropHelper.GetExternalFileEffect(e.AllowedEffects,
+                !_replacingReservedDrawable && SelectedDraw?.IsReserved == true &&
+                CanDropReservedDrawable(e.Data, out _));
+        }
+
+        private async void ReservedDrawable_Drop(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
+            e.Effects = DragDropEffects.None;
+            var slot = SelectedDraw;
+            var addon = MainWindow.AddonManager.SelectedAddon;
+            if (_replacingReservedDrawable || slot?.IsReserved != true || addon == null ||
+                !CanDropReservedDrawable(e.Data, out var path))
+                return;
+
+            e.Effects = DragDropHelper.GetExternalFileEffect(e.AllowedEffects, true);
+            if (e.Effects == DragDropEffects.Copy)
+            {
+                await ReplaceReservedDrawableAsync(slot, addon, path == null
+                    ? async () => (await DragDropHelper.ExtractVirtualFilesAsync(e.Data, ReservedDrawableFilter)).SingleOrDefault()
+                    : () => Task.FromResult(path));
+            }
+        }
+
         private async void ReplaceReserved_Click(object sender, RoutedEventArgs e)
         {
-            OpenFileDialog file = new()
+            var slot = SelectedDraw;
+            var addon = MainWindow.AddonManager.SelectedAddon;
+            if (_replacingReservedDrawable || slot?.IsReserved != true || addon == null)
+                return;
+
+            var file = new OpenFileDialog
             {
-                Title = $"Select drawable file to replace reserved",
+                Title = "Select drawable file to replace reserved",
                 Filter = "Drawable file (*.ydd)|*.ydd"
             };
 
             if (file.ShowDialog() == true)
-            {
-                var newDrawable = await FileHelper.CreateDrawableAsync(file.FileName, SelectedDraw.Sex, SelectedDraw.IsProp, SelectedDraw.TypeNumeric, SelectedDraw.Number);
+                await ReplaceReservedDrawableAsync(slot, addon, () => Task.FromResult(file.FileName));
+        }
 
-                // Replace reserved drawable with new drawable
-                var index = MainWindow.AddonManager.SelectedAddon.Drawables.IndexOf(SelectedDraw);
-                MainWindow.AddonManager.SelectedAddon.Drawables[index] = newDrawable;
+        private async Task ReplaceReservedDrawableAsync(GDrawable slot, Models.Addon addon, Func<Task<string>> getPath)
+        {
+            var manager = MainWindow.AddonManager;
+            _replacingReservedDrawable = true;
+            try
+            {
+                var path = await getPath();
+                if (!File.Exists(path))
+                    throw new IOException("The .ydd file could not be opened. If it is in an archive, extract it to a folder first.");
+
+                if (!manager.Addons.Contains(addon) || !addon.Drawables.Contains(slot))
+                    return;
+
+                var newDrawable = await FileHelper.CreateDrawableAsync(path, slot.Sex, slot.IsProp, slot.TypeNumeric, slot.Number);
+                if (newDrawable.IsReserved)
+                    throw new InvalidDataException("Choose a .ydd file that contains a drawable.");
+
+                await newDrawable.DetailsLoaded;
+                var index = addon.Drawables.IndexOf(slot);
+                if (index < 0 || !manager.Addons.Contains(addon))
+                    return;
+
+                newDrawable.Group = string.IsNullOrWhiteSpace(slot.Group) ? slot.TypeName : slot.Group;
+                newDrawable.Order = slot.Order;
+                var reveal = SelectedDraw == slot && manager.SelectedAddon == addon;
+                addon.Drawables[index] = newDrawable;
                 DuplicateDetector.RegisterDrawable(newDrawable);
                 SaveHelper.SetUnsavedChanges(true);
+                if (reveal && MainWindow.Instance.MainWindowContentControl.Content is ProjectWindow project)
+                    await project.SelectAndRevealDrawablesAsync([newDrawable]);
+            }
+            catch (Exception ex)
+            {
+                LogHelper.Log($"Failed to replace reserved drawable: {ex.Message}", LogType.Error);
+                Show($"Failed to replace reserved drawable: {ex.Message}", "Error",
+                    CustomMessageBoxButtons.OKOnly, CustomMessageBoxIcon.Error);
+            }
+            finally
+            {
+                _replacingReservedDrawable = false;
             }
         }
 

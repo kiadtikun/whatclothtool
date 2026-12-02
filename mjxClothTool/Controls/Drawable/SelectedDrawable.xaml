@@ -135,7 +135,10 @@
         </DataTemplate>
 
         <DataTemplate x:Key="ReservedDrawableTemplate">
-            <Grid Background="{DynamicResource Brush50}">
+            <Grid Background="{DynamicResource Brush50}"
+                  AllowDrop="True"
+                  PreviewDragOver="ReservedDrawable_DragOver"
+                  PreviewDrop="ReservedDrawable_Drop">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="2*" />
                     <ColumnDefinition Width="250" />
@@ -155,7 +158,7 @@
                                    Foreground="#f59e0b"
                                    HorizontalAlignment="Center"
                                    Margin="0,0,0,12" />
-                        <TextBlock Text="This is a reserved drawable slot and cannot be edited."
+                        <TextBlock Text="Drop one .ydd file here to replace this reserved slot."
                                    FontSize="13"
                                    Foreground="{DynamicResource Brush700}"
                                    HorizontalAlignment="Center"
