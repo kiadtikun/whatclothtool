@@ -15,6 +15,10 @@ internal static class RigidPropConverter
     private const uint PedShaderFile = 540746503;
     private const uint PedDefaultShaderFile = 999874878;
     private const uint PedDefaultCutoutShaderFile = 3176173383;
+    private const uint PedHairCutoutAlphaShaderFile = 3429132064;
+    private const uint PedHairSpikedShaderFile = 100720695;
+    private const uint PedAlphaShaderName = 1148754598;
+    private const uint PedAlphaShaderFile = 659901003;
     private const uint RigidPedVertexFlags = 0x40F9;
     private const string FallbackNormalName = "normal_000";
     private const string FallbackNormalResource = "mjxClothTool.Resources.normal_000.dds";
@@ -232,6 +236,8 @@ internal static class RigidPropConverter
         drawable.BoundingCenter = (min + max) * 0.5f;
         drawable.BoundingSphereRadius = Vector3.Distance(min, drawable.BoundingCenter);
         drawable.BuildVertexDecls();
+        if (slot == Enums.PropNumbers.p_eyes)
+            NormalizeEyePropShaders(drawable);
         ApplyFallbackNormal(drawable);
         var result = new YddFile { DrawableDict = new DrawableDictionary
         {
@@ -306,7 +312,8 @@ internal static class RigidPropConverter
 
     private static bool Finite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
 
-    internal static void RewriteVertices(DrawableGeometry geometry, Matrix transform, ref Vector3 min, ref Vector3 max)
+    internal static void RewriteVertices(DrawableGeometry geometry, Matrix transform, ref Vector3 min, ref Vector3 max,
+        bool forceRigidPedLayout = false)
     {
         var src = geometry.VertexData;
         var info = src?.Info;
@@ -318,9 +325,10 @@ internal static class RigidPropConverter
         bool rigidPed = shader != null && ((uint)shader.FileName == PedDefaultShaderFile ||
             (uint)shader.FileName == PedDefaultCutoutShaderFile);
         uint flags = info.Flags & ~6u;
+        if (rigidPed || forceRigidPedLayout)
+            flags = RigidPedVertexFlags;
         if (rigidPed)
         {
-            flags = RigidPedVertexFlags;
             shader.Name = new MetaHash(PedShaderName);
             shader.FileName = new MetaHash(PedShaderFile);
         }
@@ -335,7 +343,7 @@ internal static class RigidPropConverter
         bool hasColour1 = IsByteColour(layout, VertexSemantics.Colour1);
         for (int n = 0; n < src.VertexCount; n++)
         {
-            if (rigidPed)
+            if (rigidPed || forceRigidPedLayout)
             {
                 foreach (int channel in new[] { (int)VertexSemantics.Colour0, (int)VertexSemantics.Colour1, (int)VertexSemantics.TexCoord0 })
                 {
@@ -374,7 +382,7 @@ internal static class RigidPropConverter
                 if (!Finite(dir)) throw new InvalidDataException("Invalid vertex direction.");
                 dest.SetVector3(n, channel, dir);
             }
-            if (rigidPed)
+            if (rigidPed || forceRigidPedLayout)
             {
                 var normal = dest.GetVector3(n, (int)VertexSemantics.Normal);
                 var axis = Math.Abs(normal.Z) < 0.9f ? Vector3.UnitZ : Vector3.UnitY;
@@ -393,6 +401,90 @@ internal static class RigidPropConverter
         };
         geometry.VertexData = dest;
         geometry.BoneIds = null;
+    }
+
+    internal static bool NormalizeEyePropShaders(Drawable drawable)
+    {
+        var shaders = drawable.ShaderGroup?.Shaders?.data_items;
+        if (shaders == null)
+            return false;
+
+        var replacements = new Dictionary<ShaderFX, ShaderFX>();
+        foreach (var geometry in (drawable.AllModels ?? []).SelectMany(model => model.Geometries ?? []).Distinct())
+        {
+            var source = geometry.Shader;
+            if (source == null || (uint)source.FileName is not (PedHairCutoutAlphaShaderFile or PedHairSpikedShaderFile))
+                continue;
+
+            if (!replacements.TryGetValue(source, out var replacement))
+            {
+                replacement = CreateEyeAlphaMaterial(source);
+                replacements.Add(source, replacement);
+            }
+
+            var min = new Vector3(float.MaxValue);
+            var max = new Vector3(float.MinValue);
+            RewriteVertices(geometry, Matrix.Identity, ref min, ref max, forceRigidPedLayout: true);
+            geometry.Shader = replacement;
+        }
+
+        if (replacements.Count == 0)
+            return false;
+
+        for (int i = 0; i < shaders.Length; i++)
+            if (shaders[i] != null && replacements.TryGetValue(shaders[i], out var replacement))
+                shaders[i] = replacement;
+        drawable.BuildVertexDecls();
+        return true;
+    }
+
+    private static ShaderFX CreateEyeAlphaMaterial(ShaderFX source)
+    {
+        TextureBase Sampler(ShaderParamNames name)
+        {
+            var parameters = source.ParametersList;
+            var index = parameters?.Hashes == null ? -1 : Array.IndexOf(parameters.Hashes, (MetaName)name);
+            return index >= 0 ? parameters.Parameters[index].Data as TextureBase : null;
+        }
+
+        // Match the parameter layout and render bucket used by native alpha glasses.
+        (ShaderParamNames Name, object Value)[] entries =
+        [
+            (ShaderParamNames.DiffuseSampler, Sampler(ShaderParamNames.DiffuseSampler)),
+            (ShaderParamNames.TextureSamplerDiffPal, null),
+            (ShaderParamNames.BumpSampler, Sampler(ShaderParamNames.BumpSampler)),
+            (ShaderParamNames.SpecSampler, Sampler(ShaderParamNames.SpecSampler)),
+            (ShaderParamNames.umGlobalParams, new Vector4(0.0025f, 0.0025f, 7, 7)),
+            (ShaderParamNames.envEffFatThickness, new Vector4(25, 0, 0, 0)),
+            (ShaderParamNames.specularIntensityMult, new Vector4(1, 0, 0, 0)),
+            (ShaderParamNames.specularFalloffMult, new Vector4(300, 0, 0, 0)),
+            (ShaderParamNames.specularFresnel, new Vector4(0.9f, 0, 0, 0)),
+            (ShaderParamNames.bumpiness, new Vector4(0.65f, 0, 0, 0)),
+            (ShaderParamNames.detailSettings, new Vector4(0.1f, 0.75f, 40, 0)),
+            (ShaderParamNames.StubbleControl, new Vector4(2, 0.6f, 0, 0))
+        ];
+        var shader = new ShaderFX
+        {
+            Name = new MetaHash(PedAlphaShaderName), FileName = new MetaHash(PedAlphaShaderFile),
+            RenderBucket = 1, RenderBucketMask = 0xFF02
+        };
+        var block = new ShaderParametersBlock
+        {
+            Owner = shader, Count = entries.Length,
+            Hashes = entries.Select(entry => (MetaName)entry.Name).ToArray(),
+            Parameters = entries.Select((entry, index) => new ShaderParameter
+            {
+                Data = entry.Value,
+                DataType = (byte)(entry.Value is Vector4 ? 1 : 0),
+                Unknown_1h = (byte)(entry.Value is Vector4 ? 160 + entries.Length - 1 - index : index + 2)
+            }).ToArray()
+        };
+        shader.ParametersList = block;
+        shader.ParameterCount = (byte)block.Count;
+        shader.ParameterSize = block.ParametersSize;
+        shader.ParameterDataSize = block.ParametersDataSize;
+        shader.TextureParametersCount = block.TextureParamsCount;
+        return shader;
     }
 
     /// <summary>

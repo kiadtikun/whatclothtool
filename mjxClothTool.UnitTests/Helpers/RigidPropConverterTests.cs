@@ -135,6 +135,49 @@ public class RigidPropConverterTests
         }
     }
 
+    [Theory]
+    [InlineData(3429132064u, true)] // ped_hair_cutout_alpha.sps
+    [InlineData(100720695u, true)] // ped_hair_spiked.sps
+    [InlineData(659901003u, false)] // ped_alpha.sps
+    [InlineData(540746503u, false)] // ped.sps
+    public void EyePropShaderRepairPreservesDiffuseAndUsesTheNativeLayout(uint shader, bool expectedChange)
+    {
+        using var dir = new TestTempDirectory();
+        var source = new YddFile();
+        source.Load(File.ReadAllBytes(WriteSource(dir, Model)));
+        var drawable = Assert.Single(source.Drawables);
+        var geometries = drawable.AllModels.SelectMany(model => model.Geometries).ToArray();
+        var diffuse = new TextureBase { Name = "p_eyes_diff_000_a", NameHash = JenkHash.GenHash("p_eyes_diff_000_a") };
+        var original = new ShaderFX
+        {
+            FileName = new MetaHash(shader),
+            ParametersList = new ShaderParametersBlock
+            {
+                Parameters = [new ShaderParameter { Data = diffuse }],
+                Hashes = [(MetaName)ShaderParamNames.DiffuseSampler], Count = 1
+            }
+        };
+        drawable.ShaderGroup = new ShaderGroup
+        {
+            Shaders = new ResourcePointerArray64<ShaderFX> { data_items = [original] }
+        };
+        foreach (var geometry in geometries)
+            geometry.Shader = original;
+
+        Assert.Equal(expectedChange, RigidPropConverter.NormalizeEyePropShaders(drawable));
+        foreach (var geometry in geometries)
+        {
+            Assert.Equal(expectedChange ? 659901003u : shader, (uint)geometry.Shader.FileName);
+            Assert.Same(diffuse, geometry.Shader.ParametersList.Parameters[0].Data);
+            Assert.Equal(3, geometry.VertexData.VertexCount);
+            if (expectedChange)
+            {
+                Assert.Equal(0x40F9u, geometry.VertexData.Info.Flags);
+                Assert.Equal(1, geometry.Shader.RenderBucket);
+            }
+        }
+    }
+
     [Fact]
     public void PropCompatibleGeometryAlsoGetsTheFixedColors()
     {

@@ -1450,22 +1450,20 @@ public class BuildResourceHelper
             string uniqueFileName = $"{dr.Id}_{Path.GetFileName(inputPath)}";
             string outputPath = Path.Combine(_buildTempFolderPath, uniqueFileName);
 
-            // If drawable is encrypted or has no embedded textures, just copy the original file without processing
-            if (dr?.IsEncrypted == true || dr.Details?.EmbeddedTextures == null || dr.Details.EmbeddedTextures.Count == 0 || dr.Details.EmbeddedTextures.All(x => x.Value.Details.Width == 0))
-            {
+            if (dr.IsEncrypted || dr.IsReserved)
                 return inputPath;
-            }
 
-            var texturesToProcess = dr.Details.EmbeddedTextures.Where(kvp =>
+            var checkEyeShader = dr.IsProp && dr.TypeNumeric == (int)PropNumbers.p_eyes;
+            var texturesToProcess = dr.Details?.EmbeddedTextures?.Where(kvp =>
             {
                 var embeddedDto = kvp.Value;
-                return embeddedDto.IsOptimizedDuringBuild || embeddedDto.HasReplacement || embeddedDto.OriginalName != embeddedDto.Details.Name;
-            });
+                return embeddedDto != null &&
+                    (embeddedDto.IsOptimizedDuringBuild || embeddedDto.HasReplacement ||
+                        embeddedDto.OriginalName != embeddedDto.Details?.Name);
+            }).ToArray() ?? [];
 
-            if (!texturesToProcess.Any())
-            {
+            if (!checkEyeShader && texturesToProcess.Length == 0)
                 return inputPath;
-            }
 
             var fileBytes = await FileHelper.ReadAllBytesAsync(inputPath);
             var yddFile = new YddFile();
@@ -1474,7 +1472,7 @@ public class BuildResourceHelper
             var drawable = yddFile.Drawables.FirstOrDefault()
                           ?? throw new InvalidOperationException($"No drawables found in YDD: {inputPath}");
 
-            if (drawable.ShaderGroup.TextureDictionary == null)
+            if (texturesToProcess.Length > 0 && drawable.ShaderGroup.TextureDictionary == null)
             {
                 var dict = new TextureDictionary();
                 drawable.ShaderGroup.TextureDictionary = dict;
@@ -1649,9 +1647,21 @@ public class BuildResourceHelper
                 }
             }
 
-            byte[] outputBytes = yddFile.Save();
-            var testload = new YddFile();
+            var shaderChanged = false;
+            if (checkEyeShader)
+            {
+                foreach (var model in yddFile.Drawables)
+                {
+                    if (!RigidPropConverter.NormalizeEyePropShaders(model))
+                        continue;
+                    RigidPropConverter.ApplyFallbackNormal(model);
+                    shaderChanged = true;
+                }
+            }
 
+            if (texturesToProcess.Length == 0 && !shaderChanged)
+                return inputPath;
+            byte[] outputBytes = yddFile.Save();
             await File.WriteAllBytesAsync(outputPath, outputBytes);
 
             return outputPath;
