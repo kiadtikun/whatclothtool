@@ -158,7 +158,7 @@
                                    Foreground="#f59e0b"
                                    HorizontalAlignment="Center"
                                    Margin="0,0,0,12" />
-                        <TextBlock Text="Drop one .ydd file here to replace this reserved slot."
+                        <TextBlock Text="Drop one .ydd file here, with or without its textures."
                                    FontSize="13"
                                    Foreground="{DynamicResource Brush700}"
                                    HorizontalAlignment="Center"

@@ -1239,22 +1239,19 @@ namespace mjxClothTool.Controls
         }
 
         private static readonly Func<string, bool> ReservedDrawableFilter = DragDropHelper.CreateExtensionFilter(".ydd");
+        private static readonly Func<string, bool> ReservedTextureFilter = DragDropHelper.CreateExtensionFilter(".ytd", ".dds", ".png", ".jpg");
         private bool _replacingReservedDrawable;
 
-        private static bool CanDropReservedDrawable(IDataObject data, out string path)
+        private static bool CanDropReservedDrawable(IDataObject data, out string[] files)
         {
-            path = null;
+            files = null;
             if (data.GetDataPresent(DataFormats.FileDrop))
             {
-                if (data.GetData(DataFormats.FileDrop) is not string[] { Length: 1 } paths ||
-                    !ReservedDrawableFilter(paths[0]) || Directory.Exists(paths[0]))
-                    return false;
-
-                path = paths[0];
-                return true;
+                files = data.GetData(DataFormats.FileDrop) as string[];
+                return files != null && files.Count(path => ReservedDrawableFilter(path) && !Directory.Exists(path)) == 1;
             }
 
-            return DragDropHelper.HasSingleFileInDescriptor(data, ReservedDrawableFilter);
+            return DragDropHelper.HasSingleFileInDescriptor(data, ReservedDrawableFilter, allowOtherFiles: true);
         }
 
         private void ReservedDrawable_DragOver(object sender, DragEventArgs e)
@@ -1272,15 +1269,16 @@ namespace mjxClothTool.Controls
             var slot = SelectedDraw;
             var addon = MainWindow.AddonManager.SelectedAddon;
             if (_replacingReservedDrawable || slot?.IsReserved != true || addon == null ||
-                !CanDropReservedDrawable(e.Data, out var path))
+                !CanDropReservedDrawable(e.Data, out var files))
                 return;
 
             e.Effects = DragDropHelper.GetExternalFileEffect(e.AllowedEffects, true);
             if (e.Effects == DragDropEffects.Copy)
             {
-                await ReplaceReservedDrawableAsync(slot, addon, path == null
-                    ? async () => (await DragDropHelper.ExtractVirtualFilesAsync(e.Data, ReservedDrawableFilter)).SingleOrDefault()
-                    : () => Task.FromResult(path));
+                await ReplaceReservedDrawableAsync(slot, addon, files == null
+                    ? async () => await DragDropHelper.ExtractVirtualFilesAsync(e.Data,
+                        path => ReservedDrawableFilter(path) || ReservedTextureFilter(path))
+                    : () => Task.FromResult<IReadOnlyList<string>>(files), copyToProject: files == null);
             }
         }
 
@@ -1298,23 +1296,35 @@ namespace mjxClothTool.Controls
             };
 
             if (file.ShowDialog() == true)
-                await ReplaceReservedDrawableAsync(slot, addon, () => Task.FromResult(file.FileName));
+                await ReplaceReservedDrawableAsync(slot, addon, () => Task.FromResult<IReadOnlyList<string>>([file.FileName]));
         }
 
-        private async Task ReplaceReservedDrawableAsync(GDrawable slot, Models.Addon addon, Func<Task<string>> getPath)
+        private async Task ReplaceReservedDrawableAsync(GDrawable slot, Models.Addon addon,
+            Func<Task<IReadOnlyList<string>>> getFiles, bool copyToProject = false)
         {
             var manager = MainWindow.AddonManager;
             _replacingReservedDrawable = true;
             try
             {
-                var path = await getPath();
+                var files = await getFiles();
+                var path = files.SingleOrDefault(file => ReservedDrawableFilter(file) && !Directory.Exists(file));
                 if (!File.Exists(path))
                     throw new IOException("The .ydd file could not be opened. If it is in an archive, extract it to a folder first.");
 
                 if (!manager.Addons.Contains(addon) || !addon.Drawables.Contains(slot))
                     return;
 
-                var newDrawable = await FileHelper.CreateDrawableAsync(path, slot.Sex, slot.IsProp, slot.TypeNumeric, slot.Number);
+                var textures = files.Where(ReservedTextureFilter)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(file => Path.GetFileName(file), StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                if (textures.Length > GlobalConstants.MAX_DRAWABLE_TEXTURES)
+                    throw new InvalidDataException($"Drop at most {GlobalConstants.MAX_DRAWABLE_TEXTURES} textures per drawable.");
+                if (textures.Any(texture => !File.Exists(texture)))
+                    throw new IOException("One or more dropped texture files could not be opened.");
+
+                var newDrawable = await FileHelper.CreateDrawableAsync(path, slot.Sex, slot.IsProp, slot.TypeNumeric, slot.Number,
+                    texturePaths: textures.Length == 0 ? null : textures, copyToProject: copyToProject);
                 if (newDrawable.IsReserved)
                     throw new InvalidDataException("Choose a .ydd file that contains a drawable.");
 

@@ -279,7 +279,8 @@ public static class FileHelper
         }
     }
 
-    public static async Task<GDrawable> CreateDrawableAsync(string filePath, Enums.SexType sex, bool isProp, int typeNumber, int countOfType, bool useFolderCache = false)
+    public static async Task<GDrawable> CreateDrawableAsync(string filePath, Enums.SexType sex, bool isProp, int typeNumber, int countOfType,
+        bool useFolderCache = false, IReadOnlyList<string> texturePaths = null, bool copyToProject = false)
     {
         var isReserved = await IsReservedDrawable(filePath);
         if (isReserved)
@@ -289,14 +290,14 @@ public static class FileHelper
 
         var name = EnumHelper.GetName(typeNumber, isProp);
 
-        var matchingTextures = FindMatchingTextures(filePath, name, isProp, useFolderCache);
+        var matchingTextures = texturePaths ?? FindMatchingTextures(filePath, name, isProp, useFolderCache);
 
         var drawableGuid = Guid.NewGuid();
         var drawableRaceSuffix = Path.GetFileNameWithoutExtension(filePath)[^1..];
         var drawableHasSkin = drawableRaceSuffix == "r";
 
         string drawablePath;
-        bool isExternal = MainWindow.AddonManager.IsExternalProject;
+        bool isExternal = MainWindow.AddonManager.IsExternalProject && !copyToProject;
         if (isExternal)
         {
             drawablePath = filePath;
@@ -307,7 +308,7 @@ public static class FileHelper
             {
                 drawablePath = await CopyToProjectAssetsAsync(filePath, drawableGuid.ToString());
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!copyToProject)
             {
                 LogHelper.Log($"Failed to copy drawable to project assets: {ex.Message}. Using original path.", LogType.Warning);
                 drawablePath = filePath; // Fallback to original path
@@ -332,7 +333,7 @@ public static class FileHelper
                     var textureRelativePath = await CopyToProjectAssetsAsync(texturePath, textureGuid.ToString());
                     texturesList.Add((textureRelativePath, txtNumber));
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!copyToProject)
                 {
                     LogHelper.Log($"Failed to copy texture to project assets: {ex.Message}. Using original path.", LogType.Warning);
                     texturesList.Add((texturePath, txtNumber)); // Fallback to original path

@@ -186,10 +186,10 @@ public static class DragDropHelper
     public static bool CheckForFilesInDescriptor(IDataObject data, Func<string, bool> fileExtensionFilter)
         => CountFilesInDescriptor(data, fileExtensionFilter).matchingCount > 0;
 
-    public static bool HasSingleFileInDescriptor(IDataObject data, Func<string, bool> fileExtensionFilter)
+    public static bool HasSingleFileInDescriptor(IDataObject data, Func<string, bool> fileExtensionFilter, bool allowOtherFiles = false)
     {
         var (fileCount, matchingCount) = CountFilesInDescriptor(data, fileExtensionFilter);
-        return fileCount == 1 && matchingCount == 1;
+        return matchingCount == 1 && (allowOtherFiles || fileCount == 1);
     }
 
     private static (int fileCount, int matchingCount) CountFilesInDescriptor(

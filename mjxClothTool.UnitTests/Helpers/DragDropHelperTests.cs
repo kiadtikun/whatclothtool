@@ -51,7 +51,10 @@ public class DragDropHelperTests
     [InlineData(new[] { "texture.ytd" }, true)]
     [InlineData(new[] { "first.ytd", "second.ytd" }, false)]
     [InlineData(new[] { "readme.txt" }, false)]
-    public void HasSingleFileInDescriptor_OnlyAcceptsOneMatchingFile(string[] names, bool expected)
+    [InlineData(new[] { "model.ydd", "first.ytd", "second.dds" }, true, true)]
+    [InlineData(new[] { "model.ydd", "other.ydd", "first.ytd" }, false, true)]
+    [InlineData(new[] { "first.ytd", "second.dds" }, false, true)]
+    public void HasSingleFileInDescriptor_OnlyAcceptsOneMatchingFile(string[] names, bool expected, bool allowCompanions = false)
     {
         var bytes = new byte[4 + names.Length * 592];
         BitConverter.GetBytes(names.Length).CopyTo(bytes, 0);
@@ -61,9 +64,11 @@ public class DragDropHelperTests
         using var stream = new MemoryStream(bytes);
         var data = new DataObject();
         data.SetData("FileGroupDescriptorW", stream);
-        var filter = DragDropHelper.CreateExtensionFilter(".ytd", ".png", ".jpg", ".dds");
+        var filter = allowCompanions
+            ? DragDropHelper.CreateExtensionFilter(".ydd")
+            : DragDropHelper.CreateExtensionFilter(".ytd", ".png", ".jpg", ".dds");
 
-        Assert.Equal(expected, DragDropHelper.HasSingleFileInDescriptor(data, filter));
+        Assert.Equal(expected, DragDropHelper.HasSingleFileInDescriptor(data, filter, allowCompanions));
         Assert.True(stream.CanRead);
         Assert.Equal(0, stream.Position);
     }
